@@ -82,15 +82,46 @@ export async function searchItunes(term, limit = 20) {
     });
 }
 
-export async function lookupItunes(collectionId) {
-  const url = `${ITUNES}/lookup?id=${encodeURIComponent(collectionId)}&entity=song&country=ru`;
+/* В русском каталоге у части релизов превью нет вообще, хотя в US/GB/DE
+   они есть. Поэтому: сначала RU (там правильные даты и названия для нашего
+   каталога), а если превью не хватает — переспрашиваем другие регионы и
+   добираем оттуда. */
+const PREVIEW_REGIONS = ['us', 'gb', 'de'];
+
+async function lookupRegion(collectionId, country) {
+  const url = `${ITUNES}/lookup?id=${encodeURIComponent(collectionId)}&entity=song&country=${country}`;
   const data = await getJson(url);
-  const results = data.results ?? [];
+  return data.results ?? [];
+}
+
+export async function lookupItunes(collectionId) {
+  const results = await lookupRegion(collectionId, 'ru');
 
   const album = results.find((r) => r.wrapperType === 'collection');
   if (!album) throw new Error('релиз не найден в iTunes');
 
-  const tracks = itunesTracks(results);
+  let tracks = itunesTracks(results);
+
+  if (tracks.some((t) => !t.previewUrl)) {
+    for (const country of PREVIEW_REGIONS) {
+      try {
+        const alt = itunesTracks(await lookupRegion(collectionId, country));
+        if (!alt.length) continue;
+
+        const byTitle = new Map(alt.filter((t) => t.previewUrl).map((t) => [t.title, t.previewUrl]));
+        const byPos = new Map(alt.filter((t) => t.previewUrl).map((t) => [t.position, t.previewUrl]));
+
+        tracks = tracks.map((t) => ({
+          ...t,
+          previewUrl: t.previewUrl ?? byTitle.get(t.title) ?? byPos.get(t.position) ?? null,
+        }));
+
+        if (tracks.every((t) => t.previewUrl)) break;
+      } catch {
+        // Регион не ответил — пробуем следующий.
+      }
+    }
+  }
   const title = album.collectionName ?? '';
   const trackCount = album.trackCount ?? tracks.length;
 
