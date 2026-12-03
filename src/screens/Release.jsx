@@ -1,0 +1,316 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { CRITERIA, TONES } from '../data.js';
+import {
+  Art,
+  Avatar,
+  Button,
+  CriteriaBars,
+  Empty,
+  ErrorBox,
+  Section,
+  Segmented,
+  Spinner,
+} from '../components/ui.jsx';
+import { releaseDetail, errorText } from '../lib/api.js';
+import { usePlayer, PlayButton, StreamLinks } from '../components/Player.jsx';
+
+const RATING_SORTS = [
+  { key: 'score', label: 'По баллу' },
+  { key: 'date', label: 'По дате' },
+];
+
+const TONE_KEYS = Object.keys(TONES);
+
+function fallbackTones(id = '') {
+  const idx = Math.abs([...id].reduce((a, c) => a + c.charCodeAt(0), 0)) % TONE_KEYS.length;
+  return { tones: TONES[TONE_KEYS[idx]], light: 160 + (idx * 13) % 60 };
+}
+
+function RelHeader({ rel }) {
+  const fallback = fallbackTones(rel.id);
+  return (
+    <div className="rel-header">
+      <div className="rel-header__cover">
+        {rel.cover_url ? (
+          <img
+            src={rel.cover_url}
+            alt={`Обложка ${rel.title}`}
+            style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'inherit' }}
+          />
+        ) : (
+          <Art tones={fallback.tones} light={fallback.light} label={rel.title} />
+        )}
+      </div>
+      <div className="rel-header__body">
+        <div className="row row--wrap" style={{ gap: 10 }}>
+          <span className="tag">{rel.type}</span>
+          <span className="faint tiny">·</span>
+          <span className="tag">{rel.year}</span>
+          {rel.tracks_count > 0 && (
+            <>
+              <span className="faint tiny">·</span>
+              <span className="tag">
+                {rel.tracks_count} {rel.tracks_count === 1 ? 'трек' : rel.tracks_count < 5 ? 'трека' : 'треков'}
+              </span>
+            </>
+          )}
+        </div>
+        <h1 className="rel-title">{rel.title}</h1>
+        <p className="rel-artist">{rel.artist}</p>
+        <StreamLinks release={rel} artist={rel.artist} title={rel.title} />
+      </div>
+    </div>
+  );
+}
+
+function SummaryBlock({ summary }) {
+  const has = summary && summary.count > 0;
+  return (
+    <div className="summary">
+      <div className="summary__score">
+        <span className="eyebrow">Средний балл</span>
+        <b>{has ? Number(summary.avg).toFixed(1) : '—'}</b>
+        <span className="tiny muted">
+          {has ? `из 50 · ${summary.count} оценок` : 'из 50 · оценок пока нет'}
+        </span>
+        {has && (
+          <span className="badge" style={{ marginTop: 10 }}>
+            мин {summary.min} · макс {summary.max} · разброс {summary.spread}
+          </span>
+        )}
+      </div>
+
+      {has ? (
+        <CriteriaBars scores={summary.criteria} />
+      ) : (
+        <div className="empty" style={{ padding: '40px 20px' }}>
+          <p className="empty__text">Критерии появятся с первой оценкой.</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MyRating({ mine, releaseId }) {
+  if (!mine) {
+    return (
+      <div
+        className="row row--wrap spread"
+        style={{
+          padding: 24,
+          border: '1px solid var(--line-strong)',
+          borderRadius: 'var(--r-xl)',
+          background: 'rgba(0,0,0,0.38)',
+          backdropFilter: 'blur(20px)',
+          gap: 16,
+        }}
+      >
+        <div>
+          <div style={{ fontFamily: 'var(--font-display)', fontSize: 19, letterSpacing: '-0.02em' }}>
+            Вы ещё не оценили этот релиз
+          </div>
+          <div className="small muted" style={{ marginTop: 4 }}>
+            Пять критериев, общий комментарий, около двух минут.
+          </div>
+        </div>
+        <Button variant="primary" to={`/release/${releaseId}/rate`}>Оценить</Button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="summary" style={{ alignItems: 'start' }}>
+      <div className="summary__score">
+        <span className="eyebrow">Ваша оценка</span>
+        <b>{mine.sum}</b>
+        <span className="tiny muted">из 50</span>
+        <div className="row" style={{ gap: 8, marginTop: 12 }}>
+          <Button size="sm" to={`/release/${releaseId}/rate`}>Изменить</Button>
+        </div>
+      </div>
+      <div className="stack" style={{ gap: 12 }}>
+        <div className="rating-item__nums" style={{ fontSize: 12 }}>
+          {CRITERIA.map((c, i) => (
+            <span key={c.key}>
+              {c.label} <b style={{ color: 'var(--text)' }}>{mine.scores[i]}</b>
+            </span>
+          ))}
+        </div>
+        <div className="divider" />
+        <p className="small muted">{mine.comment}</p>
+      </div>
+    </div>
+  );
+}
+
+function RatingItem({ r }) {
+  return (
+    <div className="rating-item">
+      <Avatar label={(r.nick || '—').slice(0, 2).toUpperCase()} src={r.avatar_url || undefined} />
+      <div className="stack" style={{ gap: 8 }}>
+        <div className="row" style={{ gap: 8 }}>
+          <Link to={`/u/${r.nick}`} className="mono" style={{ fontSize: 13, fontWeight: 500 }}>
+            {r.nick}
+          </Link>
+          <span className="faint tiny">· {r.date}</span>
+        </div>
+        <div className="rating-item__nums">
+          {CRITERIA.map((c, i) => (
+            <span key={c.key}>
+              {c.label.slice(0, 4)} <b style={{ color: 'var(--text-dim)' }}>{r.scores[i]}</b>
+            </span>
+          ))}
+        </div>
+        <p className="small muted">{r.comment}</p>
+      </div>
+      <div className="rating-item__sum">{r.sum}</div>
+    </div>
+  );
+}
+
+function ReviewCard({ rv }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <article className="review-card">
+      <div className="row" style={{ gap: 10 }}>
+        <Avatar label={(rv.nick || '—').slice(0, 2).toUpperCase()} size="avatar--sm" src={rv.avatar_url || undefined} />
+        <Link to={`/u/${rv.nick}`} className="mono" style={{ fontSize: 13 }}>
+          {rv.nick}
+        </Link>
+        <span className="faint tiny">· {rv.date}</span>
+      </div>
+      <h3 className="review-card__title">{rv.title}</h3>
+      <p className={open ? 'small muted' : 'clamp-3'}>{rv.body}</p>
+      <div>
+        <Button size="sm" variant="ghost" onClick={() => setOpen((v) => !v)}>
+          {open ? 'Свернуть' : 'Читать целиком'}
+        </Button>
+      </div>
+    </article>
+  );
+}
+
+export default function Release() {
+  const { id } = useParams();
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [ratingSort, setRatingSort] = useState('score');
+  const player = usePlayer();
+
+  const load = useCallback(() => {
+    setLoading(true);
+    setError(null);
+    releaseDetail(id)
+      .then((d) => {
+        if (!d) setError('Релиз не найден или у вас нет доступа.');
+        else setData(d);
+      })
+      .catch((e) => setError(errorText(e)))
+      .finally(() => setLoading(false));
+  }, [id]);
+
+  useEffect(load, [load]);
+
+  if (loading) {
+    return (
+      <div className="stack" style={{ gap: 16 }}>
+        <div className="sk" style={{ height: 260, borderRadius: 28 }} />
+        <div className="sk" style={{ height: 200, borderRadius: 20 }} />
+      </div>
+    );
+  }
+
+  if (error) {
+    return <ErrorBox title="Релиз не загрузился" text={error} onRetry={load} />;
+  }
+
+  const { release, tracks, summary, ratings, reviews, mine } = data;
+  const hasRatings = summary?.count > 0;
+
+  const sortedRatings = [...(ratings ?? [])].sort((a, b) =>
+    ratingSort === 'score' ? b.sum - a.sum : new Date(b.created_at) - new Date(a.created_at)
+  );
+
+  return (
+    <>
+      <RelHeader rel={release} />
+
+      <Section title="Сводка клуба">
+        <SummaryBlock summary={summary} />
+      </Section>
+
+      {tracks?.length > 0 && (
+        <Section title="Треклист">
+          <details className="tracks" open>
+            <summary>
+              {tracks.length} {tracks.length === 1 ? 'трек' : tracks.length < 5 ? 'трека' : 'треков'}
+            </summary>
+            <div className="tracklist" style={{ marginTop: 10 }}>
+              {tracks.map((t) => (
+                <div className="track" key={t.n}>
+                  <span className="track__num">{String(t.n).padStart(2, '0')}</span>
+                  <PlayButton
+                    track={t}
+                    playing={player.playing}
+                    failed={player.failed}
+                    onToggle={player.toggle}
+                  />
+                  <span className="track__name">{t.name}</span>
+                  <span className="track__dur">{t.dur}</span>
+                </div>
+              ))}
+            </div>
+          </details>
+        </Section>
+      )}
+
+      <Section title="Моя оценка">
+        <MyRating mine={mine} releaseId={release.id} />
+      </Section>
+
+      <Section
+        title="Оценки клуба"
+        aside={
+          <div className="row" style={{ gap: 12 }}>
+            <span className="tiny faint mono">{ratings?.length ?? 0} оценок</span>
+            {hasRatings && (
+              <Segmented options={RATING_SORTS} value={ratingSort} onChange={setRatingSort} label="Сортировка оценок" />
+            )}
+          </div>
+        }
+      >
+        {!hasRatings ? (
+          <Empty
+            icon="0"
+            title="Оценок ещё нет"
+            text="Вы можете стать первым — оценка сразу появится в сводке."
+            action={<Button variant="primary" to={`/release/${release.id}/rate`}>Оценить первым</Button>}
+          />
+        ) : (
+          <div>
+            {sortedRatings.map((r) => (
+              <RatingItem key={r.nick} r={r} />
+            ))}
+          </div>
+        )}
+      </Section>
+
+      <Section
+        title="Рецензии"
+        aside={<Button size="sm" to={`/release/${release.id}/review`}>Написать рецензию</Button>}
+      >
+        {!reviews?.length ? (
+          <Empty icon="✎" title="Рецензий пока нет" text="Длинные тексты живут отдельно от оценок." />
+        ) : (
+          <div className="stack" style={{ gap: 14 }}>
+            {reviews.map((rv) => (
+              <ReviewCard key={rv.nick + rv.title} rv={rv} />
+            ))}
+          </div>
+        )}
+      </Section>
+    </>
+  );
+}
