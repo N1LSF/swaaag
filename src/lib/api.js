@@ -1,4 +1,5 @@
 import { supabase } from './supabase.js';
+import { lookupRelease, fillPreviews } from './music-search.js';
 
 /* ─── Сессия ───────────────────────────────────────────────────────────────── */
 
@@ -207,4 +208,40 @@ export async function artistsList(query = null) {
   });
   if (error) throw error;
   return data ?? [];
+}
+
+/* Уже заведённый релиз по паре источник+id. Нужен, чтобы карточка
+   исполнителя и поиск не создавали дубли. */
+export async function findReleaseBySource(source, sourceId) {
+  const { data, error } = await supabase
+    .from('releases')
+    .select('id')
+    .eq('source', source)
+    .eq('source_id', String(sourceId))
+    .maybeSingle();
+  if (error) throw error;
+  return data?.id ?? null;
+}
+
+/* Какие из перечисленных релизов уже в базе — одним запросом. */
+export async function releasesInBase(ids) {
+  if (!ids?.length) return new Set();
+  const { data, error } = await supabase
+    .from('releases')
+    .select('source, source_id')
+    .in('source_id', ids.map(String));
+  if (error) throw error;
+  return new Set((data ?? []).map((r) => `${r.source}:${r.source_id}`));
+}
+
+/* Завести релиз из каталога: если он уже есть — просто отдать его id,
+   иначе вытянуть полную карточку с треклистом и сохранить. */
+export async function addReleaseFromSource(source, sourceId) {
+  const existing = await findReleaseBySource(source, sourceId);
+  if (existing) return { release_id: existing, existed: true };
+
+  const raw = await lookupRelease(source, sourceId);
+  const detail = await fillPreviews(raw);
+  const saved = await saveRelease(detail);
+  return { release_id: saved?.release_id, existed: false };
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Art, Button, Empty, ErrorBox, Segmented, SkeletonCard } from '../components/ui.jsx';
-import { feed, errorText } from '../lib/api.js';
+import { feed, artistsList, errorText } from '../lib/api.js';
 import { usePageTitle } from '../lib/usePageTitle.js';
 import { TONES } from '../data.js';
 
@@ -96,6 +96,7 @@ export default function Feed() {
   const [year, setYear] = useState('');
 
   const [rows, setRows] = useState([]);
+  const [artistHits, setArtistHits] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -113,16 +114,27 @@ export default function Feed() {
     setLoading(true);
     setError(null);
 
+    const term = query.trim();
+
     const timer = setTimeout(() => {
-      feed({
-        sort,
-        kind,
-        onlyUnrated,
-        year: year ? Number(year) : null,
-        query: query.trim() || null,
-      })
-        .then((data) => {
-          if (alive) setRows(data);
+      // Вместе с релизами ищем исполнителей: по запросу «Скриптонит» человек
+      // чаще хочет его карточку с треками, а не отдельный сингл с феатом.
+      Promise.all([
+        feed({
+          sort,
+          kind,
+          onlyUnrated,
+          year: year ? Number(year) : null,
+          query: term || null,
+        }),
+        term && !kind && !year && !onlyUnrated
+          ? artistsList(term).catch(() => [])
+          : Promise.resolve([]),
+      ])
+        .then(([data, artists]) => {
+          if (!alive) return;
+          setRows(data);
+          setArtistHits((artists ?? []).slice(0, 6));
         })
         .catch((e) => {
           if (alive) setError(errorText(e));
@@ -216,15 +228,50 @@ export default function Feed() {
         </div>
       )}
 
+      {!error && !loading && artistHits.length > 0 && (
+        <div style={{ paddingBottom: 26 }}>
+          <div className="eyebrow" style={{ marginBottom: 10 }}>Исполнители</div>
+          <div className="row row--wrap" style={{ gap: 8 }}>
+            {artistHits.map((a) => (
+              <Link
+                key={a.artist}
+                to={`/artist/${encodeURIComponent(a.artist)}`}
+                className="chip chip--artist"
+              >
+                {a.cover_url && <img src={a.cover_url} alt="" className="chip__thumb" />}
+                <span>{a.artist}</span>
+                <span className="tiny faint">
+                  {a.release_count} {a.release_count === 1 ? 'релиз' : 'релиза'}
+                </span>
+              </Link>
+            ))}
+          </div>
+        </div>
+      )}
+
       {!error && !loading && rows.length === 0 && (
         <Empty
           title={query || kind || onlyUnrated || year ? 'Ничего не нашлось' : 'Пока ничего нет'}
           text={
             query || kind || onlyUnrated || year
-              ? 'Попробуйте снять фильтры или поискать по другому названию.'
+              ? artistHits.length
+                ? 'Релизов по этому запросу нет, но есть карточка исполнителя — откройте её выше или загляните в каталог.'
+                : 'Попробуйте снять фильтры или поискать по другому названию. Или найдите исполнителя в каталоге.'
               : 'В клубе ещё ни одного релиза. Добавьте первый — остальные подтянутся.'
           }
-          action={<Button variant="primary" to="/add">Добавить релиз</Button>}
+          action={
+            <div className="row row--wrap" style={{ gap: 8, justifyContent: 'center' }}>
+              <Button variant="primary" to="/add">Добавить релиз</Button>
+              {query.trim() && (
+                <Button
+                  variant="outline"
+                  to={`/add?scope=artists&q=${encodeURIComponent(query.trim())}`}
+                >
+                  Найти исполнителя в Deezer
+                </Button>
+              )}
+            </div>
+          }
         />
       )}
 

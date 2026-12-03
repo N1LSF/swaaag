@@ -98,6 +98,29 @@ function SummaryBlock({ summary }) {
   );
 }
 
+/* Пояснения к критериям: значение приходит объектом {flow: "текст", ...}.
+   Показываем только заполненные и обязательно с названием критерия — иначе
+   непонятно, к чему относится фраза. */
+function CriterionNotes({ notes }) {
+  if (!notes) return null;
+  const filled = CRITERIA.filter((c) => {
+    const v = notes[c.key];
+    return typeof v === 'string' && v.trim();
+  });
+  if (!filled.length) return null;
+
+  return (
+    <ul className="crit-notes">
+      {filled.map((c) => (
+        <li key={c.key} className="crit-notes__item">
+          <span className="crit-notes__label">{c.label}</span>
+          <span className="crit-notes__text">{notes[c.key].trim()}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function MyRating({ mine, releaseId }) {
   if (!mine) {
     return (
@@ -117,7 +140,7 @@ function MyRating({ mine, releaseId }) {
             Вы ещё не оценили этот релиз
           </div>
           <div className="small muted" style={{ marginTop: 4 }}>
-            Пять критериев, общий комментарий, около двух минут.
+            Можно оценить альбом целиком — или пройтись по трекам, и средняя станет вашей оценкой.
           </div>
         </div>
         <Button variant="primary" to={`/release/${releaseId}/rate`}>Оценить</Button>
@@ -131,9 +154,19 @@ function MyRating({ mine, releaseId }) {
         <span className="eyebrow">Ваша оценка</span>
         <b>{mine.sum}</b>
         <span className="tiny muted">из 50</span>
-        <div className="row" style={{ gap: 8, marginTop: 12 }}>
+        <div className="row" style={{ gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+          {mine.mode === 'tracks' && (
+            <span className="badge badge--accent">
+              по трекам{mine.tracks_count ? ` · ${mine.tracks_count}` : ''}
+            </span>
+          )}
           <Button size="sm" to={`/release/${releaseId}/rate`}>Изменить</Button>
         </div>
+        {mine.mode === 'tracks' && (
+          <p className="tiny faint" style={{ marginTop: 8, maxWidth: 240 }}>
+            Средняя по {mine.tracks_count} {mine.tracks_count === 1 ? 'треку' : 'трекам'}, которые вы оценили.
+          </p>
+        )}
       </div>
       <div className="stack" style={{ gap: 12 }}>
         <div className="rating-item__nums" style={{ fontSize: 12 }}>
@@ -143,9 +176,53 @@ function MyRating({ mine, releaseId }) {
             </span>
           ))}
         </div>
-        <div className="divider" />
-        <p className="small muted">{mine.comment}</p>
+        <CriterionNotes notes={mine.notes} />
+        {mine.comment && (
+          <>
+            <div className="divider" />
+            <p className="small muted">{mine.comment}</p>
+          </>
+        )}
       </div>
+    </div>
+  );
+}
+
+/* Пояснения человека, который оценивал по трекам: показываем по каждому
+   треку отдельно, с его названием — иначе непонятно, к чему относится фраза. */
+function TrackNotes({ items }) {
+  const [open, setOpen] = useState(false);
+  const filled = (items ?? []).filter(
+    (it) =>
+      (typeof it.comment === 'string' && it.comment.trim()) ||
+      Object.values(it.notes ?? {}).some((v) => typeof v === 'string' && v.trim())
+  );
+  if (!filled.length) return null;
+
+  return (
+    <div className="track-notes">
+      <button
+        type="button"
+        className="linkish tiny"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+      >
+        {open ? 'Скрыть пояснения по трекам' : `Пояснения по трекам (${filled.length})`}
+      </button>
+      {open && (
+        <div className="stack" style={{ gap: 10, marginTop: 8 }}>
+          {filled.map((it) => (
+            <div key={it.track_id} className="track-notes__block">
+              <div className="track-notes__track">
+                <span className="mono tiny faint">{String(it.n ?? '').padStart(2, '0')}</span>
+                <span>{it.name}</span>
+              </div>
+              <CriterionNotes notes={it.notes} />
+              {it.comment?.trim() && <p className="small muted" style={{ margin: 0 }}>{it.comment.trim()}</p>}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -155,20 +232,37 @@ function RatingItem({ r }) {
     <div className="rating-item">
       <Avatar label={(r.nick || '—').slice(0, 2).toUpperCase()} src={r.avatar_url || undefined} />
       <div className="stack" style={{ gap: 8 }}>
-        <div className="row" style={{ gap: 8 }}>
+        <div className="row row--wrap" style={{ gap: 8 }}>
           <Link to={`/u/${r.nick}`} className="mono" style={{ fontSize: 13, fontWeight: 500 }}>
             {r.nick}
           </Link>
           <span className="faint tiny">· {r.date}</span>
+          {r.mode === 'tracks' && (
+            <span className="badge badge--accent">
+              по трекам{r.tracks_count ? ` · ${r.tracks_count}` : ''}
+            </span>
+          )}
         </div>
         <div className="rating-item__nums">
           {CRITERIA.map((c, i) => (
             <span key={c.key}>
-              {c.label.slice(0, 4)} <b style={{ color: 'var(--text-dim)' }}>{r.scores[i]}</b>
+              {c.label} <b style={{ color: 'var(--text-dim)' }}>{r.scores[i]}</b>
             </span>
           ))}
         </div>
-        <p className="small muted">{r.comment}</p>
+        {r.mode === 'tracks' ? (
+          <>
+            <p className="tiny faint" style={{ margin: 0 }}>
+              Каждый критерий — среднее по {r.tracks_count} {r.tracks_count === 1 ? 'треку' : 'трекам'}.
+            </p>
+            <TrackNotes items={r.track_notes} />
+          </>
+        ) : (
+          <>
+            <CriterionNotes notes={r.notes} />
+            {r.comment && <p className="small muted">{r.comment}</p>}
+          </>
+        )}
       </div>
       <div className="rating-item__sum">{r.sum}</div>
     </div>
@@ -241,7 +335,7 @@ export default function Release() {
     return <ErrorBox title="Релиз не загрузился" text={error} onRetry={load} />;
   }
 
-  const { release, tracks, summary, ratings, reviews, mine } = data;
+  const { release, tracks, summary, ratings, reviews, mine, track_ratings: trackRatings } = data;
   const hasRatings = summary?.count > 0;
 
   const sortedRatings = [...(ratings ?? [])].sort((a, b) =>
@@ -284,6 +378,41 @@ export default function Release() {
       <Section title="Моя оценка">
         <MyRating mine={mine} releaseId={release.id} />
       </Section>
+
+      {mine?.mode === 'tracks' && trackRatings.length > 0 && (
+        <Section
+          title="Мои оценки по трекам"
+          aside={<span className="tiny faint mono">{trackRatings.length} из {tracks.length}</span>}
+        >
+          <div>
+            {trackRatings.map((tr) => {
+              const track = tracks.find((t) => t.id === tr.track_id);
+              return (
+                <div className="rating-item" key={tr.track_id} style={{ gridTemplateColumns: '1fr auto' }}>
+                  <div className="stack" style={{ gap: 8 }}>
+                    <div className="row" style={{ gap: 8 }}>
+                      <span className="mono tiny faint">
+                        {String(track?.n ?? '').padStart(2, '0')}
+                      </span>
+                      <span style={{ fontSize: 14 }}>{track?.name ?? 'Трек'}</span>
+                    </div>
+                    <div className="rating-item__nums">
+                      {CRITERIA.map((c, i) => (
+                        <span key={c.key}>
+                          {c.label} <b style={{ color: 'var(--text-dim)' }}>{tr.scores[i]}</b>
+                        </span>
+                      ))}
+                    </div>
+                    <CriterionNotes notes={tr.notes} />
+                    {tr.comment && <p className="small muted">{tr.comment}</p>}
+                  </div>
+                  <div className="rating-item__sum">{tr.sum}</div>
+                </div>
+              );
+            })}
+          </div>
+        </Section>
+      )}
 
       <Section
         title="Оценки клуба"

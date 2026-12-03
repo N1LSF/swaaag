@@ -1,13 +1,25 @@
 /**
- * Поиск релизов и превью во внешних базах. Работает прямо из браузера:
- * iTunes и Deezer отдают Access-Control-Allow-Origin: *, сервер не нужен.
+ * Поиск релизов, исполнителей и превью во внешних базах.
  *
- * iTunes — основной источник: дата релиза, треклист, превью, русский каталог.
- * Deezer — запасной: у него есть то, чего нет в iTunes, и обложки 1000px.
+ * iTunes отвечает прямо в браузер и остаётся основным источником: дата
+ * релиза, треклист, превью, русский каталог. Deezer CORS не отдаёт, поэтому
+ * ходим к нему через RPC proxy_get — но именно у него есть картинки
+ * исполнителей, дискографии и обложки 1000px.
  */
+
+import { supabase } from './supabase.js';
 
 const ITUNES = 'https://itunes.apple.com';
 const DEEZER = 'https://api.deezer.com';
+
+/* Deezer сам называет вид релиза (record_type), и это точнее, чем угадывать
+   по числу треков: у сборников и мини-альбомов разметка бывает обманчивой. */
+function kindFromRecordType(recordType, trackCount, title) {
+  if (recordType === 'single') return 'single';
+  if (recordType === 'ep') return 'ep';
+  if (recordType === 'album' || recordType === 'compile') return 'album';
+  return inferKind(trackCount, title);
+}
 
 function inferKind(trackCount, title) {
   const lower = title.toLowerCase();
@@ -54,6 +66,21 @@ async function getJson(url, timeoutMs = 12000) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+/* Deezer не отдаёт Access-Control-Allow-Origin, поэтому из браузера его ответ
+   прочитать нельзя. Идём через RPC proxy_get: он делает запрос на сервере
+   (pg_net) и возвращает уже разобранный JSON. Прямой fetch оставляем
+   запасным путём — если прокси не настроен или отвечает ошибкой. */
+async function deezerGet(path, timeoutMs = 12000) {
+  const url = `${DEEZER}${path}`;
+  try {
+    const { data, error } = await supabase.rpc('proxy_get', { p_url: url });
+    if (!error && data) return data;
+  } catch {
+    // прокси недоступен — ниже пробуем напрямую
+  }
+  return getJson(url, timeoutMs);
 }
 
 export async function searchItunes(term, limit = 20) {
@@ -143,15 +170,15 @@ export async function lookupItunes(collectionId) {
 
 export async function searchDeezer(term, limit = 20) {
   if (!term.trim()) return [];
-  const url = `${DEEZER}/search/album?q=${encodeURIComponent(term)}&limit=${limit}`;
-  const data = await getJson(url);
+  const data = await deezerGet(`/search/album?q=${encodeURIComponent(term)}&limit=${limit}`);
 
   return (data.data ?? []).map((r) => {
     const trackCount = r.nb_tracks ?? null;
     return {
       title: r.title,
       artist: r.artist?.name ?? '',
-      kind: inferKind(trackCount, r.title),
+      artistId: r.artist?.id ? String(r.artist.id) : null,
+      kind: kindFromRecordType(r.record_type, trackCount, r.title),
       releaseDate: r.release_date ?? null,
       coverUrl: r.cover_xl ?? null,
       trackCount,
@@ -162,8 +189,24 @@ export async function searchDeezer(term, limit = 20) {
   });
 }
 
+/* Исполнители в Deezer — с картинкой и числом альбомов, поэтому профили
+   берём оттуда. iTunes в entity=musicArtist картинок не отдаёт вовсе. */
+export async function searchDeezerArtists(term, limit = 20) {
+  if (!term.trim()) return [];
+  const data = await deezerGet(`/search/artist?q=${encodeURIComponent(term)}&limit=${limit}`);
+
+  return (data.data ?? []).map((a) => ({
+    name: a.name,
+    imageUrl: a.picture_xl ?? a.picture_big ?? null,
+    albumCount: a.nb_album ?? null,
+    fans: a.nb_fan ?? null,
+    source: 'deezer',
+    sourceId: String(a.id),
+  }));
+}
+
 export async function lookupDeezer(albumId) {
-  const data = await getJson(`${DEEZER}/album/${encodeURIComponent(albumId)}`);
+  const data = await deezerGet(`/album/${encodeURIComponent(albumId)}`);
 
   const tracks = (data.tracks?.data ?? []).map((t, i) => ({
     position: t.track_position ?? i + 1,
@@ -177,6 +220,7 @@ export async function lookupDeezer(albumId) {
   return {
     title: data.title,
     artist: data.artist?.name ?? '',
+    artistId: data.artist?.id ? String(data.artist.id) : null,
     kind: inferKind(trackCount, data.title),
     releaseDate: data.release_date ?? null,
     coverUrl: data.cover_xl ?? null,
@@ -187,6 +231,45 @@ export async function lookupDeezer(albumId) {
     spotifyUrl: null,
     youtubeUrl: null,
     tracks,
+  };
+}
+
+/* Карточка исполнителя из Deezer: дискография и популярные треки.
+   Дискографию берём одним запросом (до 100 позиций), треки — из /top,
+   потому что полный список треков артиста там не отдаётся вовсе. */
+export async function lookupDeezerArtist(artistId) {
+  const [artist, albums, top] = await Promise.all([
+    deezerGet(`/artist/${encodeURIComponent(artistId)}`),
+    deezerGet(`/artist/${encodeURIComponent(artistId)}/albums?limit=100`),
+    deezerGet(`/artist/${encodeURIComponent(artistId)}/top?limit=25`),
+  ]);
+
+  return {
+    name: artist.name,
+    imageUrl: artist.picture_xl ?? artist.picture_big ?? null,
+    albumCount: artist.nb_album ?? null,
+    fans: artist.nb_fan ?? null,
+    albums: (albums.data ?? []).map((a) => {
+      const trackCount = a.nb_tracks ?? null;
+      return {
+        title: a.title,
+        kind: kindFromRecordType(a.record_type, trackCount, a.title),
+        releaseDate: a.release_date ?? null,
+        coverUrl: a.cover_xl ?? a.cover_big ?? null,
+        trackCount,
+        source: 'deezer',
+        sourceId: String(a.id),
+        appleUrl: null,
+      };
+    }),
+    tracks: (top.data ?? []).map((t, i) => ({
+      id: String(t.id),
+      position: i + 1,
+      title: t.title,
+      durationMs: t.duration ? t.duration * 1000 : null,
+      previewUrl: t.preview ?? null,
+      album: t.album ? { title: t.album.title, coverUrl: t.album.cover_small ?? null } : null,
+    })),
   };
 }
 
@@ -269,6 +352,27 @@ export async function searchReleases(term) {
 
 export async function lookupRelease(source, sourceId) {
   return source === 'itunes' ? lookupItunes(sourceId) : lookupDeezer(sourceId);
+}
+
+/* Из имени артиста в его карточку Deezer. У одного имени там бывает
+   несколько профилей (пустой дубль и настоящий), поэтому среди одинаково
+   подходящих берём того, у кого больше альбомов. */
+export async function resolveDeezerArtist(name) {
+  const list = await searchDeezerArtists(name, 10);
+  if (!list.length) return null;
+
+  const q = normalize(name);
+  const rank = (a) => {
+    const n = normalize(a.name);
+    if (n === q) return 3;
+    if (n.startsWith(q)) return 2;
+    if (n.includes(q)) return 1;
+    return 0;
+  };
+
+  return [...list].sort(
+    (a, b) => rank(b) - rank(a) || (b.albumCount ?? 0) - (a.albumCount ?? 0)
+  )[0];
 }
 
 /* iTunes отдаёт превью не для всех релизов (корейские, часть лейблов).

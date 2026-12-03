@@ -1,9 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button, Empty, ErrorBox, Field, Segmented } from '../components/ui.jsx';
-import { saveRelease, feed, errorText } from '../lib/api.js';
-import { supabase } from '../lib/supabase.js';
-import { searchReleases, lookupRelease, fillPreviews } from '../lib/music-search.js';
+import {
+  addReleaseFromSource,
+  errorText,
+  findReleaseBySource,
+  releasesInBase,
+  saveRelease,
+  artistsList,
+} from '../lib/api.js';
+import { searchReleases, searchDeezerArtists } from '../lib/music-search.js';
 
 const KINDS = [
   { key: 'all', label: 'Всё' },
@@ -11,8 +17,21 @@ const KINDS = [
   { key: 'tracks', label: 'Треки' },
 ];
 
+const SCOPES = [
+  { key: 'releases', label: 'Релизы' },
+  { key: 'artists', label: 'Исполнители' },
+];
+
 const TYPES = ['Альбом', 'EP', 'Сингл', 'Микстейп'];
 const RU_TO_KIND = { 'Альбом': 'album', 'EP': 'ep', 'Сингл': 'single', 'Микстейп': 'mixtape' };
+
+const SOURCE_LABEL = { itunes: 'iTunes', deezer: 'Deezer' };
+
+/* Ссылка на карточку исполнителя: страница сама подтянет профиль из Deezer
+   и покажет дискографию, поэтому отдельный адрес не нужен. */
+function artistLink(artist) {
+  return `/artist/${encodeURIComponent(artist)}`;
+}
 
 function ResultCard({ r, selected, onSelect }) {
   return (
@@ -41,10 +60,76 @@ function ResultCard({ r, selected, onSelect }) {
       <div className="row spread">
         <span className="tiny faint mono">
           {r.trackCount > 1 ? `${r.trackCount} треков` : '1 трек'}
+          {SOURCE_LABEL[r.source] ? ` · ${SOURCE_LABEL[r.source]}` : ''}
         </span>
         {r.inBase && <span className="badge badge--ok">уже в базе</span>}
       </div>
     </button>
+  );
+}
+
+/* Карточка исполнителя в выдаче: картинка из Deezer, число альбомов и
+   переход в профиль, где видно треки. */
+function ArtistCard({ a, club }) {
+  return (
+    <Link
+      to={artistLink(a.name)}
+      className="aresult"
+      style={{ textDecoration: 'none' }}
+      aria-label={`Открыть профиль ${a.name}`}
+    >
+      <div
+        style={{
+          width: '100%',
+          aspectRatio: '1/1',
+          borderRadius: '999px',
+          overflow: 'hidden',
+          background: 'var(--surface-2)',
+        }}
+      >
+        {a.imageUrl ? (
+          <img
+            src={a.imageUrl}
+            alt=""
+            loading="lazy"
+            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+          />
+        ) : (
+          <div
+            aria-hidden="true"
+            style={{
+              width: '100%',
+              height: '100%',
+              display: 'grid',
+              placeItems: 'center',
+              fontFamily: 'var(--font-display)',
+              fontSize: 34,
+              color: 'var(--text-faint)',
+            }}
+          >
+            {a.name.slice(0, 1).toUpperCase()}
+          </div>
+        )}
+      </div>
+      <div>
+        <div className="aresult__title">{a.name}</div>
+        <div className="aresult__sub">
+          {a.albumCount ? `${a.albumCount} альбомов` : 'исполнитель'}
+          {SOURCE_LABEL[a.source] ? ` · ${SOURCE_LABEL[a.source]}` : ''}
+        </div>
+      </div>
+      <div className="row spread">
+        {club ? (
+          <span className="badge badge--ok">
+            {club.release_count}{' '}
+            {club.release_count === 1 ? 'релиз' : club.release_count < 5 ? 'релиза' : 'релизов'} в клубе
+          </span>
+        ) : (
+          <span className="badge">нет в клубе</span>
+        )}
+        <span className="tiny faint">Профиль →</span>
+      </div>
+    </Link>
   );
 }
 
@@ -129,21 +214,27 @@ function ManualForm({ onSaved }) {
 
 export default function Add() {
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const [scope, setScope] = useState(params.get('scope') === 'artists' ? 'artists' : 'releases');
   const [kind, setKind] = useState('all');
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(params.get('q') ?? '');
   const [results, setResults] = useState(null); // null — ещё не искали
   const [selected, setSelected] = useState(null);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
-  const [existing, setExisting] = useState(new Set());
   const reqId = useRef(0);
+  const autoSearched = useRef(false);
 
-  // Какие из наших релизов уже есть в базе — по source_id.
+  // Переход с ленты («найти исполнителя в Deezer») приносит запрос в адресе:
+  // сразу ищем, чтобы человек не жал кнопку второй раз.
   useEffect(() => {
-    feed({ limit: 500 })
-      .then(() => {})
-      .catch(() => {});
+    if (autoSearched.current) return;
+    if (params.get('q')?.trim()) {
+      autoSearched.current = true;
+      search();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function search(e) {
@@ -156,29 +247,56 @@ export default function Add() {
     setError(null);
     setSelected(null);
     try {
-      const found = await searchReleases(term);
-      if (my !== reqId.current) return;
+      if (scope === 'artists') {
+        // Два источника сразу: артисты клуба (всегда доступны) и Deezer
+        // (картинки, дискография). Если Deezer не ответил — остаются свои.
+        const [deezerRes, club] = await Promise.all([
+          searchDeezerArtists(term, 30).catch(() => []),
+          artistsList(term).catch(() => []),
+        ]);
+        if (my !== reqId.current) return;
 
-      // Помечаем то, что уже в базе: спрашиваем у Supabase по source_id.
-      const ids = found.map((r) => r.sourceId);
-      let inBase = new Set();
-      if (ids.length) {
-        const { data } = await supabase
-          .from('releases')
-          .select('source, source_id')
-          .in('source_id', ids);
-        inBase = new Set((data ?? []).map((r) => `${r.source}:${r.source_id}`));
+        const clubByName = new Map((club ?? []).map((a) => [a.artist.toLowerCase(), a]));
+        const merged = [];
+        const seen = new Set();
+
+        // Сначала те, кто уже в клубе: их и открывать полезнее всего.
+        for (const a of club ?? []) {
+          seen.add(a.artist.toLowerCase());
+          merged.push({
+            name: a.artist,
+            imageUrl: a.cover_url,
+            albumCount: a.release_count,
+            source: 'club',
+            sourceId: a.artist,
+            club: a,
+          });
+        }
+        for (const a of deezerRes) {
+          const key = a.name.toLowerCase();
+          if (seen.has(key)) continue;
+          seen.add(key);
+          merged.push({ ...a, club: clubByName.get(key) ?? null });
+        }
+
+        setResults(merged);
+      } else {
+        const found = await searchReleases(term);
+        if (my !== reqId.current) return;
+
+        const inBase = await releasesInBase(found.map((r) => r.sourceId));
+        if (my !== reqId.current) return;
+
+        setResults(
+          found
+            .filter((r) => {
+              if (kind === 'albums') return r.trackCount !== 1;
+              if (kind === 'tracks') return r.trackCount === 1;
+              return true;
+            })
+            .map((r) => ({ ...r, inBase: inBase.has(`${r.source}:${r.sourceId}`) }))
+        );
       }
-      setExisting(inBase);
-      setResults(
-        found
-          .filter((r) => {
-            if (kind === 'albums') return r.trackCount !== 1;
-            if (kind === 'tracks') return r.trackCount === 1;
-            return true;
-          })
-          .map((r) => ({ ...r, inBase: inBase.has(`${r.source}:${r.sourceId}`) }))
-      );
     } catch (err) {
       if (my === reqId.current) setError(errorText(err));
     } finally {
@@ -189,24 +307,16 @@ export default function Add() {
   async function addSelected() {
     if (!selected) return;
     if (selected.inBase) {
-      const { data } = await supabase
-        .from('releases')
-        .select('id')
-        .eq('source', selected.source)
-        .eq('source_id', selected.sourceId)
-        .maybeSingle();
-      if (data?.id) navigate(`/release/${data.id}`);
+      const id = await findReleaseBySource(selected.source, selected.sourceId);
+      if (id) navigate(`/release/${id}`);
       return;
     }
 
     setSaving(true);
     setError(null);
     try {
-      // iTunes не всегда отдаёт превью — добираем их из Deezer до сохранения.
-      const raw = await lookupRelease(selected.source, selected.sourceId);
-      const detail = await fillPreviews(raw);
-      const result = await saveRelease(detail);
-      navigate(`/release/${result.release_id}`);
+      const { release_id } = await addReleaseFromSource(selected.source, selected.sourceId);
+      navigate(`/release/${release_id}`);
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -214,12 +324,17 @@ export default function Add() {
     }
   }
 
+  const placeholder =
+    scope === 'artists' ? 'Имя исполнителя' : 'Название релиза или артист';
+
   return (
     <>
       <div className="page-head">
         <div>
-          <h1 className="page-title">Добавить релиз</h1>
-          <p className="page-sub">Найдите в каталоге или заведите вручную, если поиск не нашёл.</p>
+          <h1 className="page-title">Добавить</h1>
+          <p className="page-sub">
+            Найдите релиз или исполнителя в каталоге — или заведите вручную, если поиск не нашёл.
+          </p>
         </div>
       </div>
 
@@ -227,12 +342,25 @@ export default function Add() {
         <input
           className="input toolbar__search"
           type="search"
-          placeholder="Название или артист"
-          aria-label="Название или артист"
+          placeholder={placeholder}
+          aria-label={placeholder}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
-        <Segmented options={KINDS} value={kind} onChange={setKind} label="Что ищем" />
+        <Segmented
+          options={SCOPES}
+          value={scope}
+          onChange={(v) => {
+            setScope(v);
+            setResults(null);
+            setSelected(null);
+            setError(null);
+          }}
+          label="Что ищем"
+        />
+        {scope === 'releases' && (
+          <Segmented options={KINDS} value={kind} onChange={setKind} label="Тип релиза" />
+        )}
         <Button type="submit" loading={searching}>{searching ? 'Ищем…' : 'Найти'}</Button>
       </form>
 
@@ -259,8 +387,12 @@ export default function Add() {
       {!error && !searching && results === null && (
         <Empty
           icon="⌕"
-          title="Введите название"
-          text="Начните печатать название релиза или имя артиста — ищем в iTunes и Deezer."
+          title={scope === 'artists' ? 'Введите имя исполнителя' : 'Введите название'}
+          text={
+            scope === 'artists'
+              ? 'Ищем в Deezer — карточка покажет дискографию и треки, а также что из этого уже есть в клубе.'
+              : 'Начните печатать название релиза или имя артиста — ищем в iTunes и Deezer.'
+          }
         />
       )}
 
@@ -269,15 +401,21 @@ export default function Add() {
           <Empty
             icon="∅"
             title="Ничего не нашли"
-            text="Проверьте написание или заведите релиз вручную — он попадёт в базу клуба."
+            text={
+              scope === 'artists'
+                ? 'Попробуйте другое написание — или добавьте его релиз, он появится в клубе как исполнитель.'
+                : 'Проверьте написание или заведите релиз вручную — он попадёт в базу клуба.'
+            }
           />
-          <div className="preview" style={{ display: 'block' }}>
-            <ManualForm onSaved={(id) => navigate(`/release/${id}`)} />
-          </div>
+          {scope === 'releases' && (
+            <div className="preview" style={{ display: 'block' }}>
+              <ManualForm onSaved={(id) => navigate(`/release/${id}`)} />
+            </div>
+          )}
         </div>
       )}
 
-      {!error && !searching && results !== null && results.length > 0 && (
+      {!error && !searching && results !== null && results.length > 0 && scope === 'releases' && (
         <div className="stack" style={{ gap: 22 }}>
           <div className="results-grid">
             {results.map((r) => (
@@ -298,13 +436,21 @@ export default function Add() {
         </div>
       )}
 
-      {!error && !searching && results !== null && results.length > 0 && (
+      {!error && !searching && results !== null && results.length > 0 && scope === 'artists' && (
+        <div className="results-grid">
+          {results.map((a) => (
+            <ArtistCard key={`${a.source}:${a.sourceId}`} a={a} club={a.club} />
+          ))}
+        </div>
+      )}
+
+      {!error && !searching && results !== null && results.length > 0 && scope === 'releases' && (
         <div style={{ marginTop: 26 }}>
           <ManualForm onSaved={(id) => navigate(`/release/${id}`)} />
         </div>
       )}
 
-      {selected && (
+      {selected && scope === 'releases' && (
         <div className="picker-bar" role="region" aria-label="Выбранный релиз">
           <div className="picker-bar__inner">
             <div className="picker-bar__cover">
@@ -334,6 +480,7 @@ export default function Add() {
           </div>
         </div>
       )}
+
     </>
   );
 }
