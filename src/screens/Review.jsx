@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Button, Field, Spinner } from '../components/ui.jsx';
 import { releaseDetail, upsertReview, errorText } from '../lib/api.js';
-import { useSession } from '../lib/useSession.js';
+import { Markdown } from '../lib/markdown.jsx';
+import { useSession } from '../lib/SessionContext.jsx';
 
 export default function Review() {
   const { id } = useParams();
@@ -86,12 +87,8 @@ export default function Review() {
               {title || 'Без заголовка'}
             </h2>
             <div className="divider" style={{ margin: '6px 0' }} />
-            <div className="stack" style={{ gap: 12 }}>
-              {body.split('\n\n').map((p, i) => (
-                <p key={i} className="small" style={{ color: 'var(--muted)', lineHeight: 1.65 }}>
-                  {p.replace(/\*\*/g, '')}
-                </p>
-              ))}
+            <div className="small" style={{ color: 'var(--muted)' }}>
+              <Markdown text={body} />
             </div>
           </article>
         ) : (

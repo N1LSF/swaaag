@@ -3,7 +3,7 @@ import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { Avatar, Button } from './ui.jsx';
 import ShaderBackground from './ShaderBackground.jsx';
 import { signOut } from '../lib/api.js';
-import { useSession } from '../lib/useSession.js';
+import { useSession } from '../lib/SessionContext.jsx';
 
 function Header() {
   const [open, setOpen] = useState(false);
@@ -86,6 +86,17 @@ function Header() {
                 >
                   Участники
                 </button>
+                <button
+                  type="button"
+                  className="menu__item"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpen(false);
+                    navigate('/about');
+                  }}
+                >
+                  О клубе
+                </button>
                 <div className="menu__sep" />
                 <button type="button" className="menu__item" role="menuitem" onClick={logout}>
                   Выйти
@@ -134,8 +145,9 @@ function Footer() {
     <footer className="footer">
       <span>© 2026 SWAAAG</span>
       <div className="footer__links">
-        <span className="mono">v1.0.0</span>
+        <Link to="/about">О клубе</Link>
         <Link to="/members">Участники</Link>
+        <span className="mono">v1.0.0</span>
       </div>
     </footer>
   );

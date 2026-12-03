@@ -14,6 +14,8 @@ import {
 } from '../components/ui.jsx';
 import { releaseDetail, errorText } from '../lib/api.js';
 import { usePlayer, PlayButton, StreamLinks } from '../components/Player.jsx';
+import { Markdown } from '../lib/markdown.jsx';
+import { usePageTitle } from '../lib/usePageTitle.js';
 
 const RATING_SORTS = [
   { key: 'score', label: 'По баллу' },
@@ -181,7 +183,9 @@ function ReviewCard({ rv }) {
         <span className="faint tiny">· {rv.date}</span>
       </div>
       <h3 className="review-card__title">{rv.title}</h3>
-      <p className={open ? 'small muted' : 'clamp-3'}>{rv.body}</p>
+      <div className={open ? 'small muted' : 'clamp-3'} style={{ overflow: 'hidden' }}>
+        <Markdown text={rv.body} />
+      </div>
       <div>
         <Button size="sm" variant="ghost" onClick={() => setOpen((v) => !v)}>
           {open ? 'Свернуть' : 'Читать целиком'}
@@ -212,6 +216,13 @@ export default function Release() {
   }, [id]);
 
   useEffect(load, [load]);
+
+  usePageTitle(
+    data ? `${data.release.title} — ${data.release.artist}` : null,
+    data
+      ? `${data.release.title} (${data.release.year}) — оценки клуба: средний ${data.summary?.avg ?? '—'} из 50.`
+      : null
+  );
 
   if (loading) {
     return (

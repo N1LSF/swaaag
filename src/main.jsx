@@ -4,6 +4,8 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { AppShell } from './components/shell.jsx';
 import RequireAuth from './components/RequireAuth.jsx';
+import { SessionProvider } from './lib/SessionContext.jsx';
+import About from './screens/About.jsx';
 import Add from './screens/Add.jsx';
 import Feed from './screens/Feed.jsx';
 import Join from './screens/Join.jsx';
@@ -36,6 +38,7 @@ function App() {
       <Route path="/add" element={<Shell><Add /></Shell>} />
       <Route path="/u/:username" element={<Shell><Profile /></Shell>} />
       <Route path="/members" element={<Shell><Members /></Shell>} />
+      <Route path="/about" element={<Shell><About /></Shell>} />
 
       <Route path="/403" element={<Shell><Forbidden /></Shell>} />
       <Route path="/offline" element={<Shell><NetworkError /></Shell>} />
@@ -47,7 +50,9 @@ function App() {
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <BrowserRouter>
-      <App />
+      <SessionProvider>
+        <App />
+      </SessionProvider>
     </BrowserRouter>
   </StrictMode>
 );

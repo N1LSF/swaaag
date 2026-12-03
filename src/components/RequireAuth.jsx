@@ -1,5 +1,5 @@
 import { Navigate, useLocation } from 'react-router-dom';
-import { useSession } from '../lib/useSession.js';
+import { useSession } from '../lib/SessionContext.jsx';
 import { Spinner } from './ui.jsx';
 
 /* Закрытый клуб: без входа только /login и /join. */

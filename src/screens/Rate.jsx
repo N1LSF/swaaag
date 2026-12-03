@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { CRITERIA } from '../data.js';
 import { Button, ErrorBox, Field, Spinner } from '../components/ui.jsx';
 import { releaseDetail, upsertRating, deleteRating, errorText } from '../lib/api.js';
-import { useSession } from '../lib/useSession.js';
+import { useSession } from '../lib/SessionContext.jsx';
 
 const EMPTY = { flow: 0, beat: 0, text: 0, delivery: 0, charisma: 0 };
 

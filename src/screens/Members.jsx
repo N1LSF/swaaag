@@ -1,13 +1,19 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Avatar, ErrorBox, Spinner } from '../components/ui.jsx';
+import { Avatar, ErrorBox, Section, Spinner } from '../components/ui.jsx';
+import InvitesPanel from '../components/InvitesPanel.jsx';
+import { useSession } from '../lib/SessionContext.jsx';
+import { usePageTitle } from '../lib/usePageTitle.js';
 import { members, errorText } from '../lib/api.js';
 
 export default function Members() {
+  usePageTitle('Участники', 'Кто в клубе, сколько оценок у каждого и средний балл.');
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [query, setQuery] = useState('');
+  const { profile: me } = useSession();
+  const isAdmin = me?.role === 'admin';
 
   useEffect(() => {
     let alive = true;
@@ -76,6 +82,12 @@ export default function Members() {
             </Link>
           ))}
         </div>
+      )}
+
+      {isAdmin && (
+        <Section title="Инвайты" aside={<span className="tiny faint">только для админа</span>}>
+          <InvitesPanel />
+        </Section>
       )}
     </>
   );

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Button, Empty, ErrorBox, Field, Segmented } from '../components/ui.jsx';
 import { saveRelease, feed, errorText } from '../lib/api.js';
+import { supabase } from '../lib/supabase.js';
 import { searchReleases, lookupRelease } from '../lib/music-search.js';
 
 const KINDS = [
@@ -159,7 +160,6 @@ export default function Add() {
       if (my !== reqId.current) return;
 
       // Помечаем то, что уже в базе: спрашиваем у Supabase по source_id.
-      const { supabase } = await import('../lib/supabase.js');
       const ids = found.map((r) => r.sourceId);
       let inBase = new Set();
       if (ids.length) {
@@ -189,7 +189,6 @@ export default function Add() {
   async function addSelected() {
     if (!selected) return;
     if (selected.inBase) {
-      const { supabase } = await import('../lib/supabase.js');
       const { data } = await supabase
         .from('releases')
         .select('id')

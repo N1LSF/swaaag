@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /release/
+Disallow: /u/
+Disallow: /members
+Disallow: /add
+
+Sitemap: https://swaaag.space/sitemap.xml

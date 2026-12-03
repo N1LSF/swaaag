@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Art, Button, Empty, ErrorBox, Segmented, SkeletonCard } from '../components/ui.jsx';
 import { feed, errorText } from '../lib/api.js';
+import { usePageTitle } from '../lib/usePageTitle.js';
 import { TONES } from '../data.js';
 
 const SORTS = [
@@ -86,6 +87,7 @@ function ReleaseCard({ r }) {
 }
 
 export default function Feed() {
+  usePageTitle('Лента релизов', 'Альбомы и EP, которые оценивает клуб. Средний балл из 50 и разброс между участниками.');
   const [sort, setSort] = useState('new');
   const [type, setType] = useState('Все');
   const [onlyUnrated, setOnlyUnrated] = useState(false);

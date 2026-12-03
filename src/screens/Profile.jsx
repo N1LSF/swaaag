@@ -12,7 +12,9 @@ import {
   Spinner,
 } from '../components/ui.jsx';
 import { profile, signOut, errorText } from '../lib/api.js';
-import { useSession } from '../lib/useSession.js';
+import { usePageTitle } from '../lib/usePageTitle.js';
+import ProfileEditor from '../components/ProfileEditor.jsx';
+import { useSession } from '../lib/SessionContext.jsx';
 
 const TONE_KEYS = Object.keys(TONES);
 
@@ -32,7 +34,8 @@ function criteriaForBars(criteria) {
 
 export default function Profile() {
   const { username } = useParams();
-  const { user, profile: me } = useSession();
+  const { user, profile: me, refresh } = useSession();
+  const [editing, setEditing] = useState(false);
 
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -54,6 +57,13 @@ export default function Profile() {
       alive = false;
     };
   }, [username]);
+
+  usePageTitle(
+    data ? `${data.name} (@${data.nick})` : null,
+    data
+      ? `Профиль ${data.name} в клубе SWAAAG: ${data.count} оценок, средний балл ${data.avg ?? '—'} из 50.`
+      : null
+  );
 
   const own = me?.username === username;
 
@@ -80,12 +90,32 @@ export default function Profile() {
         </div>
         {own && (
           <div className="row" style={{ gap: 8 }}>
-            <Button size="sm" variant="ghost" onClick={() => signOut().then(() => (window.location.href = '/login'))}>
+            <Button size="sm" onClick={() => setEditing((v) => !v)}>
+              {editing ? 'Свернуть' : 'Редактировать'}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => signOut().then(() => (window.location.href = '/login'))}
+            >
               Выйти
             </Button>
           </div>
         )}
       </div>
+
+      {own && editing && me && (
+        <Section title="Редактирование профиля">
+          <ProfileEditor
+            profile={me}
+            onClose={() => setEditing(false)}
+            onSaved={async () => {
+              await refresh();
+              setEditing(false);
+            }}
+          />
+        </Section>
+      )}
 
       <Section title="Статистика">
         <div className="stats">
