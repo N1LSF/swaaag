@@ -1514,7 +1514,9 @@ input[type='range']::-moz-range-thumb {
   :root { --pad: 18px; }
 
   .header__search { display: none; }
-  .brand__name { display: none; }
+  /* Вордмарк остаётся: на телефоне шапка и без поиска просторная,
+     а знак без надписи читается как случайная иконка. */
+  .brand__name { font-size: 21px; }
 
   .bottom-nav { display: flex; }
 
