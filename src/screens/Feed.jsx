@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Art, Button, Empty, ErrorBox, Segmented, SkeletonCard } from '../components/ui.jsx';
 import { feed, errorText } from '../lib/api.js';
 import { usePageTitle } from '../lib/usePageTitle.js';
@@ -88,10 +88,11 @@ function ReleaseCard({ r }) {
 
 export default function Feed() {
   usePageTitle('Лента релизов', 'Альбомы и EP, которые оценивает клуб. Средний балл из 50 и разброс между участниками.');
+  const [params, setParams] = useSearchParams();
   const [sort, setSort] = useState('new');
   const [type, setType] = useState('Все');
   const [onlyUnrated, setOnlyUnrated] = useState(false);
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(params.get('q') ?? '');
   const [year, setYear] = useState('');
 
   const [rows, setRows] = useState([]);
@@ -99,6 +100,13 @@ export default function Feed() {
   const [error, setError] = useState(null);
 
   const kind = TYPE_FILTERS.find((t) => t.label === type)?.kind ?? null;
+
+  // Поиск из шапки приходит как /?q=… — подхватываем его и в поле, и в запрос.
+  useEffect(() => {
+    const fromUrl = params.get('q') ?? '';
+    if (fromUrl !== query) setQuery(fromUrl);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params]);
 
   useEffect(() => {
     let alive = true;

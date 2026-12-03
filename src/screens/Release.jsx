@@ -59,7 +59,11 @@ function RelHeader({ rel }) {
           )}
         </div>
         <h1 className="rel-title">{rel.title}</h1>
-        <p className="rel-artist">{rel.artist}</p>
+        <p className="rel-artist">
+          <Link to={`/artist/${encodeURIComponent(rel.artist)}`} className="artist-link">
+            {rel.artist}
+          </Link>
+        </p>
         <StreamLinks release={rel} artist={rel.artist} title={rel.title} />
       </div>
     </div>

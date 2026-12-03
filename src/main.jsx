@@ -6,6 +6,7 @@ import { AppShell } from './components/shell.jsx';
 import RequireAuth from './components/RequireAuth.jsx';
 import { SessionProvider } from './lib/SessionContext.jsx';
 import About from './screens/About.jsx';
+import Artist from './screens/Artist.jsx';
 import Add from './screens/Add.jsx';
 import Feed from './screens/Feed.jsx';
 import Join from './screens/Join.jsx';
@@ -36,6 +37,7 @@ function App() {
       <Route path="/release/:id/rate" element={<Shell><Rate /></Shell>} />
       <Route path="/release/:id/review" element={<Shell><Review /></Shell>} />
       <Route path="/add" element={<Shell><Add /></Shell>} />
+      <Route path="/artist/:name" element={<Shell><Artist /></Shell>} />
       <Route path="/u/:username" element={<Shell><Profile /></Shell>} />
       <Route path="/members" element={<Shell><Members /></Shell>} />
       <Route path="/about" element={<Shell><About /></Shell>} />

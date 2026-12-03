@@ -106,7 +106,11 @@ export async function saveRelease(detail) {
       position: t.position,
       title: t.title,
       duration_ms: t.durationMs,
+      preview_url: t.previewUrl ?? null,
     })),
+    p_apple_url: detail.appleUrl ?? null,
+    p_spotify_url: detail.spotifyUrl ?? null,
+    p_youtube_url: detail.youtubeUrl ?? null,
   });
   if (error) throw error;
   return data?.[0];
@@ -185,4 +189,22 @@ export function errorText(err) {
   }
   if (m.includes('password should be')) return 'Слишком короткий пароль.';
   return err?.message || 'Что-то пошло не так.';
+}
+
+
+/* ─── Исполнители ──────────────────────────────────────────────────────────── */
+
+export async function artistDetail(artist) {
+  const { data, error } = await supabase.rpc('artist_detail', { p_artist: artist });
+  if (error) throw error;
+  return data;
+}
+
+export async function artistsList(query = null) {
+  const { data, error } = await supabase.rpc('artists_list', {
+    p_query: query || null,
+    p_limit: 60,
+  });
+  if (error) throw error;
+  return data ?? [];
 }

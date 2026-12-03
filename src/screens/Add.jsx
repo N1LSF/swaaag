@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Button, Empty, ErrorBox, Field, Segmented } from '../components/ui.jsx';
 import { saveRelease, feed, errorText } from '../lib/api.js';
 import { supabase } from '../lib/supabase.js';
-import { searchReleases, lookupRelease } from '../lib/music-search.js';
+import { searchReleases, lookupRelease, fillPreviews } from '../lib/music-search.js';
 
 const KINDS = [
   { key: 'all', label: 'Всё' },
@@ -202,7 +202,9 @@ export default function Add() {
     setSaving(true);
     setError(null);
     try {
-      const detail = await lookupRelease(selected.source, selected.sourceId);
+      // iTunes не всегда отдаёт превью — добираем их из Deezer до сохранения.
+      const raw = await lookupRelease(selected.source, selected.sourceId);
+      const detail = await fillPreviews(raw);
       const result = await saveRelease(detail);
       navigate(`/release/${result.release_id}`);
     } catch (err) {
@@ -288,40 +290,6 @@ export default function Add() {
             ))}
           </div>
 
-          {selected && (
-            <div className="preview">
-              <div style={{ width: 88, flex: 'none' }}>
-                {selected.coverUrl ? (
-                  <img
-                    src={selected.coverUrl}
-                    alt=""
-                    style={{ width: '100%', aspectRatio: '1/1', objectFit: 'cover', borderRadius: 'var(--r-sm)' }}
-                  />
-                ) : (
-                  <div className="art-tile" aria-hidden="true" />
-                )}
-              </div>
-              <div style={{ flex: 1, minWidth: 180 }}>
-                <div className="tiny faint" style={{ marginBottom: 4 }}>
-                  Превью перед сохранением
-                </div>
-                <div style={{ fontFamily: 'var(--font-display)', fontSize: 20, letterSpacing: '-0.02em' }}>
-                  {selected.title}
-                </div>
-                <div className="small muted">
-                  {selected.artist} · {selected.releaseDate ? selected.releaseDate.slice(0, 4) : '—'} ·{' '}
-                  {selected.trackCount > 1 ? `${selected.trackCount} треков` : 'сингл'}
-                </div>
-              </div>
-              <div className="row" style={{ gap: 8 }}>
-                <Button variant="ghost" onClick={() => setSelected(null)}>Отмена</Button>
-                <Button variant="primary" loading={saving} onClick={addSelected}>
-                  {selected.inBase ? 'Открыть существующий' : 'Добавить в клуб'}
-                </Button>
-              </div>
-            </div>
-          )}
-
           {selected?.inBase && (
             <p className="tiny faint">
               Этот релиз уже есть в базе — кнопка откроет существующую карточку, дубль не создастся.
@@ -333,6 +301,37 @@ export default function Add() {
       {!error && !searching && results !== null && results.length > 0 && (
         <div style={{ marginTop: 26 }}>
           <ManualForm onSaved={(id) => navigate(`/release/${id}`)} />
+        </div>
+      )}
+
+      {selected && (
+        <div className="picker-bar" role="region" aria-label="Выбранный релиз">
+          <div className="picker-bar__inner">
+            <div className="picker-bar__cover">
+              {selected.coverUrl ? (
+                <img
+                  src={selected.coverUrl}
+                  alt=""
+                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                />
+              ) : (
+                <div className="art-tile" aria-hidden="true" />
+              )}
+            </div>
+            <div className="picker-bar__text">
+              <div className="picker-bar__title">{selected.title}</div>
+              <div className="picker-bar__sub">
+                {selected.artist} · {selected.releaseDate ? selected.releaseDate.slice(0, 4) : '—'}
+                {selected.inBase ? ' · уже в базе' : ''}
+              </div>
+            </div>
+            <div className="row" style={{ gap: 8 }}>
+              <Button variant="ghost" size="sm" onClick={() => setSelected(null)}>Отмена</Button>
+              <Button variant="primary" loading={saving} onClick={addSelected}>
+                {selected.inBase ? 'Открыть' : 'Добавить в клуб'}
+              </Button>
+            </div>
+          </div>
         </div>
       )}
     </>

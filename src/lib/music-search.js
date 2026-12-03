@@ -163,15 +163,58 @@ function normalize(s) {
   return s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
 
+/* Насколько карточка похожа на то, что искали.
+   Главное: если артист совпадает с запросом, это его релиз, а не чужой
+   сингл с феатом. Без этого iTunes по «Скриптонит» выдаёт чужие треки,
+   где он просто гостевой куплет, и настоящие альбомы тонут в выдаче. */
+function relevance(r, term) {
+  const q = normalize(term);
+  const artist = normalize(r.artist);
+  const title = normalize(r.title);
+
+  let score = 0;
+
+  if (artist === q) score += 100;
+  else if (artist.startsWith(q)) score += 80;
+  else if (artist.includes(q)) score += 60;
+  else if (q.includes(artist) && artist.length > 2) score += 40;
+
+  if (title === q) score += 70;
+  else if (title.startsWith(q)) score += 50;
+  else if (title.includes(q)) score += 30;
+
+  // Свои полноценные альбомы выше синглов и фитов.
+  if (r.kind === 'album') score += 25;
+  else if (r.kind === 'mixtape') score += 20;
+  else if (r.kind === 'ep') score += 15;
+  else if (r.kind === 'single') score -= 5;
+
+  // «feat.» в названии — почти всегда чужая пластинка.
+  if (/feat\.|featuring|&/i.test(r.title)) score -= 25;
+
+  // Больше треков — вероятнее настоящий альбом, а не промо-сингл.
+  if ((r.trackCount ?? 0) >= 8) score += 12;
+  else if ((r.trackCount ?? 0) >= 5) score += 6;
+
+  // Свежие релизы чуть выше: люди чаще ищут актуальное.
+  if (r.releaseDate) {
+    const year = Number(r.releaseDate.slice(0, 4));
+    if (year >= 2020) score += 4;
+  }
+
+  return score;
+}
+
 export async function searchReleases(term) {
   const [itunes, deezer] = await Promise.allSettled([
-    searchItunes(term),
-    searchDeezer(term),
+    searchItunes(term, 50),
+    searchDeezer(term, 50),
   ]);
 
   const primary = itunes.status === 'fulfilled' ? itunes.value : [];
   const secondary = deezer.status === 'fulfilled' ? deezer.value : [];
 
+  // Один и тот же альбом в двух базах не должен занимать две карточки.
   const seen = new Set(primary.map((r) => `${normalize(r.artist)}|${normalize(r.title)}`));
   const merged = [...primary];
 
@@ -187,11 +230,57 @@ export async function searchReleases(term) {
     throw new Error('оба источника недоступны');
   }
 
-  return merged;
+  return merged
+    .map((r) => ({ ...r, _score: relevance(r, term) }))
+    .sort((a, b) => b._score - a._score)
+    .map(({ _score, ...r }) => r);
 }
 
 export async function lookupRelease(source, sourceId) {
   return source === 'itunes' ? lookupItunes(sourceId) : lookupDeezer(sourceId);
+}
+
+/* iTunes отдаёт превью не для всех релизов (корейские, часть лейблов).
+   Deezer почти всегда знает тот же альбом и отдаёт отрывок у каждого трека,
+   поэтому недостающие превью добираем оттуда по совпадению названий. */
+export async function fillPreviews(detail) {
+  const missing = (detail.tracks ?? []).filter((t) => !t.previewUrl);
+  if (missing.length === 0) return detail;
+
+  const norm = (s) =>
+    s
+      .toLowerCase()
+      .replace(/\(feat[^)]*\)|\[[^\]]*\]/g, '')
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim();
+
+  try {
+    const candidates = await searchDeezer(`${detail.artist} ${detail.title}`, 10);
+    if (!candidates.length) return detail;
+
+    // Берём альбом Deezer с тем же названием и артистом.
+    const target = candidates.find(
+      (c) => norm(c.title) === norm(detail.title) || norm(c.title).includes(norm(detail.title))
+    );
+    if (!target) return detail;
+
+    const full = await lookupDeezer(target.sourceId);
+    const byTitle = new Map(full.tracks.map((t) => [norm(t.title), t.previewUrl]));
+
+    const tracks = detail.tracks.map((t) => {
+      if (t.previewUrl) return t;
+      const hit = byTitle.get(norm(t.title));
+      return hit ? { ...t, previewUrl: hit } : t;
+    });
+
+    const filled = tracks.filter((t) => t.previewUrl).length;
+    if (filled === 0) return detail;
+
+    return { ...detail, tracks };
+  } catch {
+    // Deezer недоступен — отдаём как есть, без превью.
+    return detail;
+  }
 }
 
 /* Ссылка на YouTube-поиск — надёжнее, чем пытаться угадать видео.
