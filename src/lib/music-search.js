@@ -1,13 +1,10 @@
 /**
  * Поиск релизов, исполнителей и превью во внешних базах.
  *
- * iTunes отвечает прямо в браузер и остаётся основным источником: дата
- * релиза, треклист, превью, русский каталог. Deezer CORS не отдаёт, поэтому
- * ходим к нему через RPC proxy_get — но именно у него есть картинки
- * исполнителей, дискографии и обложки 1000px.
+ * iTunes отвечает прямо в браузер: дата релиза, треклист, превью, русский
+ * каталог. Deezer каталогом богаче (по «джекес» у него 50 альбомов против
+ * двух у iTunes), но CORS не отдаёт — ходим к нему через JSONP.
  */
-
-import { supabase } from './supabase.js';
 
 const ITUNES = 'https://itunes.apple.com';
 const DEEZER = 'https://api.deezer.com';
@@ -68,19 +65,61 @@ async function getJson(url, timeoutMs = 12000) {
   }
 }
 
-/* Deezer не отдаёт Access-Control-Allow-Origin, поэтому из браузера его ответ
-   прочитать нельзя. Идём через RPC proxy_get: он делает запрос на сервере
-   (pg_net) и возвращает уже разобранный JSON. Прямой fetch оставляем
-   запасным путём — если прокси не настроен или отвечает ошибкой. */
-async function deezerGet(path, timeoutMs = 12000) {
-  const url = `${DEEZER}${path}`;
-  try {
-    const { data, error } = await supabase.rpc('proxy_get', { p_url: url });
-    if (!error && data) return data;
-  } catch {
-    // прокси недоступен — ниже пробуем напрямую
-  }
-  return getJson(url, timeoutMs);
+/* Deezer не отдаёт Access-Control-Allow-Origin, поэтому fetch из браузера
+   упирается в CORS. Но у Deezer есть JSONP (output=jsonp&callback=…): ответ
+   приходит как <script>, и CORS его не касается. Это единственный способ
+   получить Deezer из браузера — серверный прокси не годится, потому что
+   pg_net отправляет запрос только при коммите транзакции, а RPC ждёт ответа
+   внутри неё и всегда падает по таймауту. */
+let jsonpSeq = 0;
+
+function jsonp(url, timeoutMs = 8000) {
+  return new Promise((resolve, reject) => {
+    const name = `__dz${Date.now()}_${++jsonpSeq}`;
+    const script = document.createElement('script');
+    let done = false;
+
+    const cleanup = () => {
+      if (script.parentNode) script.parentNode.removeChild(script);
+      try {
+        delete window[name];
+      } catch {
+        window[name] = undefined;
+      }
+    };
+
+    const timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      cleanup();
+      reject(new Error('deezer timeout'));
+    }, timeoutMs);
+
+    window[name] = (data) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      cleanup();
+      resolve(data);
+    };
+
+    script.onerror = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      cleanup();
+      reject(new Error('deezer unavailable'));
+    };
+
+    script.src = `${url}${url.includes('?') ? '&' : '?'}output=jsonp&callback=${name}`;
+    document.head.appendChild(script);
+  });
+}
+
+async function deezerGet(path, timeoutMs = 8000) {
+  const data = await jsonp(`${DEEZER}${path}`, timeoutMs);
+  if (data?.error) throw new Error(data.error.message || 'deezer error');
+  return data;
 }
 
 export async function searchItunes(term, limit = 20) {
@@ -319,10 +358,20 @@ function relevance(r, term) {
   return score;
 }
 
+/* Источник не должен задерживать всю выдачу: если он не ответил за отведённое
+   время, отдаём пустой список и показываем то, что успело прийти. */
+function withDeadline(promise, ms, fallback) {
+  let timer;
+  const deadline = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(fallback), ms);
+  });
+  return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
+}
+
 export async function searchReleases(term) {
   const [itunes, deezer] = await Promise.allSettled([
-    searchItunes(term, 50),
-    searchDeezer(term, 50),
+    withDeadline(searchItunes(term, 50), 7000, []),
+    withDeadline(searchDeezer(term, 50), 7000, []),
   ]);
 
   const primary = itunes.status === 'fulfilled' ? itunes.value : [];

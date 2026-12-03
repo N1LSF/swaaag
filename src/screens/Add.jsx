@@ -284,7 +284,9 @@ export default function Add() {
         const found = await searchReleases(term);
         if (my !== reqId.current) return;
 
-        const inBase = await releasesInBase(found.map((r) => r.sourceId));
+        // Оба источника сразу: если Deezer не ответил, сверка с базой всё
+        // равно нужна для того, что пришло из iTunes.
+        const inBase = await releasesInBase(found.map((r) => r.sourceId)).catch(() => new Set());
         if (my !== reqId.current) return;
 
         setResults(
